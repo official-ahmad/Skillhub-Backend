@@ -1010,7 +1010,7 @@ router.get("/users/:userId/progress", async (req, res, next) => {
     const courseIds = [
       ...new Set([
         ...enrollments.map((entry) => String(entry.course)),
-        ...(user.enrolledCourses || []),
+        ...(user.enrolledCourses || []).map(String),
         ...progressRecords.map((entry) => String(entry.course)),
       ]),
     ];
@@ -1105,11 +1105,15 @@ router.get("/users/:userId/activity", async (req, res, next) => {
         .limit(500)
         .lean(),
     ]);
+    const legacyProgress = user.progress instanceof Map
+      ? Object.fromEntries(user.progress)
+      : user.progress || {};
     const courseIds = [
       ...new Set([
         ...enrollments.map((entry) => String(entry.course)),
         ...(user.enrolledCourses || []),
         ...progressRecords.map((entry) => String(entry.course)),
+        ...Object.keys(legacyProgress),
       ]),
     ];
     const courses = await Course.find({ _id: { $in: courseIds } })
@@ -1124,7 +1128,7 @@ router.get("/users/:userId/activity", async (req, res, next) => {
     const coursesProgress = courses.map((course) => {
       const completedLessons = progressByCourse.has(String(course._id))
         ? progressByCourse.get(String(course._id))
-        : Number(user.progress?.[course._id] || 0);
+        : Number(legacyProgress[String(course._id)] || 0);
       const lessonCount = course.lessons?.length || 0;
       return {
         courseId: course._id,

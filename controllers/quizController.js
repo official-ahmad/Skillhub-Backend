@@ -13,6 +13,20 @@ const MARATHON_DURATION_MS = 20 * 60 * 1000;
 const getLessonQuestions = (lesson) =>
   Array.isArray(lesson) ? lesson[2] : lesson?.questions;
 
+function getCourseQuestionPool(course) {
+  const pool = course.lessons.flatMap((lesson, index) => {
+    const questions = getLessonQuestions(lesson);
+    return Array.isArray(questions)
+      ? questions
+          .map((question, questionIndex) =>
+            normalizeQuestion(question, course._id, index, questionIndex),
+          )
+          .filter(Boolean)
+      : [];
+  });
+  return [...new Map(pool.map((question) => [question.questionId, question])).values()];
+}
+
 function normalizeQuestion(rawQuestion, courseId, lessonIndex, questionIndex) {
   const question = Array.isArray(rawQuestion) ? rawQuestion[0] : rawQuestion?.question;
   const options = Array.isArray(rawQuestion) ? rawQuestion[1] : rawQuestion?.options;
@@ -75,17 +89,12 @@ async function startAttempt({ req, res, course, kind, lessonIndex = -1, attemptI
       return res.status(404).json({ error: "Lesson quiz not found" });
     pool = rawQuestions.map((question, questionIndex) => normalizeQuestion(question, course._id, lessonIndex, questionIndex)).filter(Boolean);
   } else {
-    pool = course.lessons.flatMap((lesson, index) => {
-      const questions = getLessonQuestions(lesson);
-      return Array.isArray(questions)
-        ? questions.map((question, questionIndex) => normalizeQuestion(question, course._id, index, questionIndex)).filter(Boolean)
-        : [];
-    });
+    pool = getCourseQuestionPool(course);
   }
   const uniquePool = [...new Map(pool.map((question) => [question.questionId, question])).values()];
-  const questionCount = kind === "marathon" ? MARATHON_QUESTION_COUNT : Math.min(LESSON_QUESTION_COUNT, uniquePool.length);
-  if (kind === "marathon" && uniquePool.length < MARATHON_QUESTION_COUNT)
-    return res.status(422).json({ error: `This course needs at least ${MARATHON_QUESTION_COUNT} valid questions for its Marathon Quiz`, availableQuestions: uniquePool.length });
+  const questionCount = kind === "marathon"
+    ? Math.min(MARATHON_QUESTION_COUNT, uniquePool.length)
+    : Math.min(LESSON_QUESTION_COUNT, uniquePool.length);
   if (!questionCount) return res.status(404).json({ error: "No valid quiz questions are available" });
 
   const activeFilter = { student: req.user._id, course: course._id, kind, lessonIndex, status: "active" };
@@ -144,10 +153,15 @@ export async function marathonStatus(req, res, next) {
       completedLessonCount(course._id, req.user._id, req.user),
       QuizAttempt.findOne({ student: req.user._id, course: course._id, kind: "marathon", status: "graded", "result.passed": true }).select("result createdAt").sort({ createdAt: -1 }).lean(),
     ]);
+    const questionCount = Math.min(
+      MARATHON_QUESTION_COUNT,
+      getCourseQuestionPool(course).length,
+    );
     res.json({
       unlocked: course.lessons.length > 0 && completedLessons >= course.lessons.length,
       passed: Boolean(passedAttempt),
       result: passedAttempt?.result || null,
+      questionCount,
     });
   } catch (error) { next(error); }
 }
