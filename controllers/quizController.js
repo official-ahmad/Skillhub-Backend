@@ -4,6 +4,7 @@ import Progress from "../models/Progress.js";
 import QuizAttempt from "../models/QuizAttempt.js";
 import User from "../models/User.js";
 import XpTransaction from "../models/XpTransaction.js";
+import { ensureTenQuizQuestions } from "../seedQuizQuestions.js";
 
 const PASS_MARK = 75;
 const LESSON_QUESTION_COUNT = 5;
@@ -64,6 +65,51 @@ async function completedLessonCount(courseId, student, user) {
   return Number(record?.completedLessons ?? user.progress?.get(courseId) ?? 0);
 }
 
+function starterQuestionObjects(courseId, lessonTitle) {
+  return ensureTenQuizQuestions(courseId, lessonTitle, []).map(
+    ([question, options, correctIndex]) => ({
+      question,
+      options,
+      correctIndex,
+    }),
+  );
+}
+
+async function ensureLessonQuizQuestions(course, lessonIndex) {
+  const lesson = course.lessons?.[lessonIndex];
+  if (!lesson) return;
+  const rawQuestions = getLessonQuestions(lesson);
+  if (Array.isArray(rawQuestions) && rawQuestions.length) return;
+  const lessonTitle = Array.isArray(lesson) ? lesson[0] : lesson.title;
+  const questions = starterQuestionObjects(String(course._id), lessonTitle);
+  const path = Array.isArray(lesson)
+    ? `lessons.${lessonIndex}.2`
+    : `lessons.${lessonIndex}.questions`;
+  const result = await Course.updateOne(
+    {
+      _id: course._id,
+      $or: [
+        { [path]: { $exists: false } },
+        { [path]: null },
+        { [path]: { $size: 0 } },
+      ],
+    },
+    { $set: { [path]: questions } },
+  );
+  if (result.modifiedCount) {
+    if (Array.isArray(lesson)) {
+      const updatedLesson = [...lesson];
+      updatedLesson[2] = questions;
+      course.lessons[lessonIndex] = updatedLesson;
+    } else {
+      course.lessons[lessonIndex] = { ...lesson, questions };
+    }
+    return;
+  }
+  const latest = await Course.findById(course._id).select("lessons").lean();
+  if (latest) course.lessons = latest.lessons;
+}
+
 async function startAttempt({ req, res, course, kind, lessonIndex = -1, attemptId }) {
   if (attemptId) {
     const existing = await QuizAttempt.findOne({ _id: attemptId, student: req.user._id, course: course._id, kind, lessonIndex });
@@ -81,6 +127,16 @@ async function startAttempt({ req, res, course, kind, lessonIndex = -1, attemptI
     return res.status(409).json({ error: "Complete lessons in order", completedLessons });
   if (kind === "marathon" && (!course.lessons.length || completedLessons < course.lessons.length))
     return res.status(409).json({ error: "Complete every lesson before starting the Marathon Quiz", completedLessons, lessonCount: course.lessons.length });
+
+  if (kind === "lesson") {
+    await ensureLessonQuizQuestions(course, lessonIndex);
+  } else {
+    await Promise.all(
+      course.lessons.map((_lesson, index) =>
+        ensureLessonQuizQuestions(course, index),
+      ),
+    );
+  }
 
   let pool = [];
   if (kind === "lesson") {
@@ -149,6 +205,11 @@ export async function marathonStatus(req, res, next) {
   try {
     const course = await Course.findById(req.params.courseId).select("lessons").lean();
     if (!course) return res.status(404).json({ error: "Course not found" });
+    await Promise.all(
+      course.lessons.map((_lesson, index) =>
+        ensureLessonQuizQuestions(course, index),
+      ),
+    );
     const [completedLessons, passedAttempt] = await Promise.all([
       completedLessonCount(course._id, req.user._id, req.user),
       QuizAttempt.findOne({ student: req.user._id, course: course._id, kind: "marathon", status: "graded", "result.passed": true }).select("result createdAt").sort({ createdAt: -1 }).lean(),

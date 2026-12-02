@@ -36,6 +36,29 @@ const syntaxExamples = {
   flutter: "final count = 3;",
 };
 
+const vscodeStarterQuestions = [
+  makeQuestion(
+    "What does Ctrl+Shift+P open in Visual Studio Code?",
+    ["The Command Palette", "The integrated terminal", "The extensions view", "The source control view"],
+  ),
+  makeQuestion(
+    "Which shortcut opens the Quick Open search for files?",
+    ["Ctrl+P", "Ctrl+Shift+X", "Ctrl+`", "Ctrl+Shift+E"],
+  ),
+  makeQuestion(
+    "Where can workspace-specific settings be stored?",
+    ["In the workspace's .vscode/settings.json file", "In the browser's downloads folder", "In the Git remote URL", "In the editor's open-file history"],
+  ),
+  makeQuestion(
+    "What is the integrated terminal useful for?",
+    ["Running command-line tools inside the editor", "Changing a file's encoding automatically", "Publishing a browser extension", "Replacing the source control history"],
+  ),
+  makeQuestion(
+    "What do VS Code extensions provide?",
+    ["Additional editor features and language/tool support", "Automatic backups of every remote repository", "A replacement for the operating system", "A guarantee that code has no bugs"],
+  ),
+];
+
 const distractors = [
   "It is valid and can be checked with a small, representative input.",
   "It is valid only after disabling errors and skipping validation.",
@@ -96,10 +119,13 @@ export function ensureTenQuizQuestions(courseId, lessonTitle, questions = []) {
   if (existing.length >= targetCount) return existing.slice(0, targetCount);
 
   const topic = String(lessonTitle || "this lesson").replace(/^[#\d.\s:-]+/, "").trim();
+  const isVSCodeCourse = /(?:\bvs[\s-]*code\b|\bvisual studio code\b)/i.test(
+    `${courseId} ${topic}`,
+  );
   const languageExample = examples[courseId] || examples.js;
   const syntaxExample = syntaxExamples[courseId] || syntaxExamples.js;
   const [code, output] = languageExample;
-  const additions = [
+  const genericAdditions = [
     makeQuestion(
       `Concept check: when applying ${topic}, which workflow best confirms the chosen concept fits the requirement?`,
       [
@@ -137,6 +163,11 @@ export function ensureTenQuizQuestions(courseId, lessonTitle, questions = []) {
     ),
   ];
 
-  const poolAdditions = courseId === "git" ? [...additions, ...gitMarathonQuestions] : additions;
+  const additions = isVSCodeCourse
+    ? vscodeStarterQuestions
+    : genericAdditions;
+  const poolAdditions = courseId === "git"
+    ? [...additions, ...gitMarathonQuestions]
+    : additions;
   return [...existing, ...poolAdditions.slice(0, Math.max(0, targetCount - existing.length))];
 }

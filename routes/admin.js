@@ -22,6 +22,7 @@ import CertificateRequest from "../models/CertificateRequest.js";
 import QuizAttempt from "../models/QuizAttempt.js";
 import crypto from "node:crypto";
 import { clearCache } from "../utils/shortCache.js";
+import { ensureTenQuizQuestions } from "../seedQuizQuestions.js";
 
 const router = Router();
 const loginLimiter = rateLimit({
@@ -336,6 +337,55 @@ const normalizeCourseInput = (body) => {
   };
 };
 
+function addStarterQuizQuestions(courseId, lessons) {
+  return lessons.map((lesson) => {
+    const isTuple = Array.isArray(lesson);
+    if (!isTuple && (!lesson || typeof lesson !== "object")) return lesson;
+    const title = isTuple ? lesson[0] : lesson.title;
+    const questions = isTuple ? lesson[2] : lesson.questions;
+    if (Array.isArray(questions) && questions.length) return lesson;
+    const generated = ensureTenQuizQuestions(String(courseId), title, []).map(
+      ([question, options, correctIndex]) => ({
+        question,
+        options,
+        correctIndex,
+      }),
+    );
+    if (isTuple) return [lesson[0], lesson[1], generated, ...lesson.slice(3)];
+    return { ...lesson, questions: generated };
+  });
+}
+
+function validateCourseQuizQuestions(lessons) {
+  for (const lesson of lessons) {
+    const questions = Array.isArray(lesson) ? lesson[2] : lesson?.questions;
+    if (!Array.isArray(questions)) continue;
+    for (const question of questions) {
+      const isTuple = Array.isArray(question);
+      const prompt = isTuple ? question[0] : question?.question;
+      const options = isTuple ? question[1] : question?.options;
+      const correctIndex = isTuple ? question[2] : question?.correctIndex;
+      if (
+        typeof prompt !== "string" ||
+        !prompt.trim() ||
+        prompt.length > 2000 ||
+        !Array.isArray(options) ||
+        options.length < 2 ||
+        options.length > 6 ||
+        options.some((option) => !String(option ?? "").trim() || String(option).length > 500) ||
+        !Number.isInteger(correctIndex) ||
+        correctIndex < 0 ||
+        correctIndex >= options.length
+      ) {
+        throw Object.assign(
+          new Error("Each quiz question needs a prompt, 2–6 options, and a valid correct answer"),
+          { status: 400 },
+        );
+      }
+    }
+  }
+}
+
 function getYouTubeIds(rawUrl, uploadType = "video") {
   const raw = String(rawUrl || "").trim();
   if (uploadType === "playlist" && /^PL[\w-]{10,}$/.test(raw))
@@ -512,6 +562,8 @@ router.post("/courses", async (req, res, next) => {
           error:
             "Course ID may contain letters, numbers, underscores, and hyphens",
         });
+    data.lessons = addStarterQuizQuestions(id, data.lessons);
+    validateCourseQuizQuestions(data.lessons);
     const course = await Course.create({ _id: id, ...data });
     clearCache("public:courses:");
     res.status(201).json(course);
@@ -563,6 +615,8 @@ router.post("/courses/bulk", async (req, res, next) => {
         const id = String(row.id || makeCourseId(data.title)).trim();
         if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id))
           throw new Error("Course name must create a valid course ID");
+        data.lessons = addStarterQuizQuestions(id, data.lessons);
+        validateCourseQuizQuestions(data.lessons);
         const course = await Course.create({ _id: id, ...data });
         imported.push(course);
       } catch (error) {
@@ -579,6 +633,8 @@ router.post("/courses/bulk", async (req, res, next) => {
 router.patch("/courses/:id", async (req, res, next) => {
   try {
     const data = normalizeCourseInput(req.body);
+    data.lessons = addStarterQuizQuestions(req.params.id, data.lessons);
+    validateCourseQuizQuestions(data.lessons);
     const course = await Course.findByIdAndUpdate(req.params.id, data, {
       new: true,
       runValidators: true,
