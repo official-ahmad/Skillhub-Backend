@@ -2,6 +2,11 @@ import { OAuth2Client } from "google-auth-library";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import UserActivityLog from "../models/UserActivityLog.js";
+import {
+  isOfficialStudentEmail,
+  normalizeEmail,
+  OFFICIAL_STUDENT_EMAIL_ERROR,
+} from "../utils/emailPolicy.js";
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const serialize = (user) => user.toJSON();
@@ -13,7 +18,9 @@ export async function googleLogin(req, res, next) {
     const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
     const { sub: googleId, name, email, picture, email_verified: emailVerified } = ticket.getPayload() || {};
     if (!email || !emailVerified) return res.status(401).json({ error: "A verified Google email is required" });
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
+    if (!isOfficialStudentEmail(normalizedEmail))
+      return res.status(403).json({ error: OFFICIAL_STUDENT_EMAIL_ERROR });
     const prefix = normalizedEmail.split("@")[0];
     const derivedStudentId = prefix.replace(/[^a-z0-9-]/gi, "").slice(0, 80);
     let user = await User.findOne({ email: normalizedEmail });

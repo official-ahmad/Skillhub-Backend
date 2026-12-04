@@ -23,6 +23,10 @@ import QuizAttempt from "../models/QuizAttempt.js";
 import crypto from "node:crypto";
 import { clearCache } from "../utils/shortCache.js";
 import { ensureTenQuizQuestions } from "../seedQuizQuestions.js";
+import {
+  isOfficialStudentEmail,
+  OFFICIAL_STUDENT_EMAIL_ERROR,
+} from "../utils/emailPolicy.js";
 
 const router = Router();
 const loginLimiter = rateLimit({
@@ -219,6 +223,8 @@ router.post("/users", async (req, res, next) => {
         .json({ error: "Name must be between 2 and 120 characters" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
       return res.status(400).json({ error: "Enter a valid email address" });
+    if (!isOfficialStudentEmail(email))
+      return res.status(403).json({ error: OFFICIAL_STUDENT_EMAIL_ERROR });
     if (!["student", "instructor", "staff", "guest"].includes(accountType))
       return res.status(400).json({ error: "Choose a supported account type" });
     if (studentId.length > 80 || className.length > 120)
@@ -957,6 +963,8 @@ router.patch("/users/:id", async (req, res, next) => {
         .json({ error: "Name must be between 2 and 120 characters" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
       return res.status(400).json({ error: "Enter a valid email address" });
+    if (!isOfficialStudentEmail(email))
+      return res.status(403).json({ error: OFFICIAL_STUDENT_EMAIL_ERROR });
     if (!["student", "instructor", "staff", "guest"].includes(accountType))
       return res.status(400).json({ error: "Choose a supported account type" });
     if (studentId.length > 80 || className.length > 120)
@@ -1232,6 +1240,14 @@ router.post("/users/bulk-import", async (req, res, next) => {
           row: rowNumber,
           email,
           reason: "Invalid email address",
+        });
+        continue;
+      }
+      if (!isOfficialStudentEmail(email)) {
+        failedRows.push({
+          row: rowNumber,
+          email,
+          reason: OFFICIAL_STUDENT_EMAIL_ERROR,
         });
         continue;
       }
